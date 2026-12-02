@@ -1,1 +1,27 @@
-"""Core configuration and shared utilities."""
+"""Core configuration, exception handling, and security boundaries."""
+
+from app.core.config import Settings, get_settings, settings
+from app.core.exceptions import (
+    AppException,
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ServiceUnavailableError,
+    UnauthorizedError,
+    register_exception_handlers,
+)
+
+__all__ = [
+    "AppException",
+    "BadRequestError",
+    "ConflictError",
+    "ForbiddenError",
+    "NotFoundError",
+    "ServiceUnavailableError",
+    "Settings",
+    "UnauthorizedError",
+    "get_settings",
+    "register_exception_handlers",
+    "settings",
+]

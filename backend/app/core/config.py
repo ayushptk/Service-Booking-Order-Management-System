@@ -1,5 +1,7 @@
 """Application settings loaded from environment variables."""
 
+from functools import lru_cache
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,6 +10,7 @@ class Settings(BaseSettings):
 
     app_name: str = "Serviceshub API"
     app_version: str = "0.1.0"
+    api_v1_prefix: str = "/api/v1"
     environment: str = "development"
     debug: bool = True
     frontend_url: str = "http://localhost:3000"
@@ -22,4 +25,10 @@ class Settings(BaseSettings):
     )
 
 
-settings = Settings()
+@lru_cache
+def get_settings() -> Settings:
+    """Return a cached Settings instance for dependency injection."""
+    return Settings()
+
+
+settings = get_settings()
