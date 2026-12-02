@@ -12,7 +12,8 @@
 | **Part 1** | Repository, Backend & Environment Setup | Completed |
 | **Part 2** | Database Design & Architecture (PostgreSQL + ER Diagram) | Completed |
 | **Part 3** | Backend Architecture (FastAPI Layering, Versioning & DI) | Completed |
-| **Part 4** | SQLAlchemy Models & Alembic Migrations | Not Started |
+| **Part 4** | Configuration & Database Connection (Settings, Pooling & PostgreSQL) | Completed |
+| **Part 5** | SQLAlchemy Models & Alembic Migrations | Not Started |
 
 ---
 
@@ -459,3 +460,121 @@ All errors—domain exceptions, Pydantic validation errors, HTTP 404/405 errors,
 2. **PostgreSQL Naming Convention in `db/base.py`:** `POSTGRES_NAMING_CONVENTION` on `Base.metadata` guarantees deterministic names for indexes, unique constraints, check constraints, foreign keys, and primary keys ahead of SQLAlchemy modeling and Alembic migrations.
 3. **No Premature Repositories or Abstract Base Services:** Services operate directly on SQLAlchemy `Session` and ORM entities once modeled, avoiding redundant repository boilerplate for a 3-entity system.
 4. **Deferred Feature Logic:** Authentication (`security.py`), ORM entities (`models/`), CRUD endpoints, and booking conflict logic are intentionally deferred to their dedicated parts.
+
+---
+
+## Part 4 — Configuration and Database Connection
+
+### 1. Centralized Configuration & Secret Protection
+
+Application settings are centralized in [`backend/app/core/config.py`](backend/app/core/config.py) using `pydantic-settings` (`BaseSettings`) and cached via `@lru_cache` (`get_settings()`):
+
+- **Zero Hardcoded Database Credentials:** `database_url`, `postgres_user`, and `postgres_password` all default to `None`. Database access must be provided explicitly via environment variables or `backend/.env`.
+- **Sensitive Value Protection (`SecretStr` & Redaction):**
+  - `secret_key`, `database_url`, and `postgres_password` are typed as Pydantic `SecretStr`, preventing accidental plaintext disclosure in `repr()`, `str()`, or settings dumps.
+  - `settings.safe_database_url` renders the SQLAlchemy URL using `URL.render_as_string(hide_password=True)` (e.g., `postgresql+psycopg://user:***@localhost:5432/serviceshub`).
+  - `redact_database_url()` masks embedded credentials in error strings before server-side logging in [`backend/app/db/session.py`](backend/app/db/session.py) and [`backend/app/core/exceptions.py`](backend/app/core/exceptions.py).
+- **Production Safety Validation:** When `ENVIRONMENT=production`, `Settings` enforces that database configuration is present, `DEBUG=false`, and `SECRET_KEY` is at least 32 characters and not the development placeholder.
+
+---
+
+### 2. Database URL Management
+
+`Settings.build_database_url()` resolves a SQLAlchemy `URL` object using two supported modes:
+
+1. **`DATABASE_URL` (takes precedence):**
+   - Accepts `postgresql+psycopg://...`, `postgresql://...`, or `postgres://...`, normalizing legacy `postgres://` and `postgresql://` schemes to `postgresql+psycopg://` for `psycopg` v3.
+   - Validates host and database presence, and applies `POSTGRES_SSLMODE` if not already set in the URL query string.
+   - `sqlite` URLs are permitted only when `ENVIRONMENT=test` for isolated in-memory unit testing.
+2. **Component Variables (fallback when `DATABASE_URL` is unset):**
+   - Uses `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and optional `POSTGRES_SSLMODE` via `sqlalchemy.engine.URL.create(...)`, safely handling special characters in passwords.
+
+---
+
+### 3. Database Connection Architecture & Pooling
+
+Implemented in [`backend/app/db/session.py`](backend/app/db/session.py) and exported via [`backend/app/db/__init__.py`](backend/app/db/__init__.py):
+
+- **Single Shared Engine (`get_engine()`):**
+  - Protected by a thread lock (`_engine_lock`) so the application creates **one** `Engine` and connection pool rather than creating an engine per request.
+  - Lazily initialized on first database use (or during FastAPI startup `lifespan` when configured), allowing non-database routes and unit tests to load without requiring `.env`.
+  - Cleanly disposed on application shutdown via `dispose_engine()` in [`backend/app/main.py`](backend/app/main.py).
+- **PostgreSQL Connection Pool Settings:**
+  - `pool_size` (`DB_POOL_SIZE`, default `5`)
+  - `max_overflow` (`DB_MAX_OVERFLOW`, default `10`)
+  - `pool_timeout` (`DB_POOL_TIMEOUT`, default `30`s)
+  - `pool_recycle` (`DB_POOL_RECYCLE`, default `1800`s)
+  - `pool_pre_ping` (`DB_POOL_PRE_PING`, default `True`)
+  - `pool_use_lifo=True`
+  - `connect_args`: `connect_timeout` (`DB_CONNECT_TIMEOUT`, default `5`s) and `application_name` (`APP_NAME`)
+- **Session Factory & Request Lifecycle (`get_db` / `DBSession`):**
+  - `get_session_factory()` binds a single `sessionmaker(autocommit=False, autoflush=False, expire_on_commit=False)` to the shared engine.
+  - `get_db()` yields a request-scoped `Session`, calls `db.rollback()` if an exception propagates, and always calls `db.close()` in `finally` to return the connection to the pool.
+  - `session_scope()` provides a transactional context manager (`commit` / `rollback` / `close`) for scripts and background tasks.
+- **Database Connectivity Check (`check_db_connection` & `GET /api/v1/health/db`):**
+  - Executes `SELECT 1` through the SQLAlchemy session.
+  - Returns `200 OK` (`DatabaseHealthResponse`) when connected.
+  - Translates missing config (`DatabaseConfigurationError`) and `SQLAlchemyError` (`DatabaseConnectionError`) into sanitized `503 Service Unavailable` (`SERVICE_UNAVAILABLE`) responses without leaking credentials, host details, or tracebacks.
+
+---
+
+### 4. Environment Variables Reference
+
+Defined in [`backend/.env.example`](backend/.env.example):
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `APP_NAME` | `"Serviceshub API"` | Application title and PostgreSQL `application_name` |
+| `APP_VERSION` | `"0.1.0"` | API semantic version |
+| `API_V1_PREFIX` | `"/api/v1"` | Versioned router prefix |
+| `ENVIRONMENT` | `"development"` | Runtime environment (`development`, `test`, `staging`, `production`) |
+| `DEBUG` | `true` | FastAPI debug flag (must be `false` in `production`) |
+| `FRONTEND_URL` | `"http://localhost:3000"` | Allowed CORS origin |
+| `SECRET_KEY` | dev placeholder | Secret key (`SecretStr`; >= 32 non-placeholder chars required in `production`) |
+| `DATABASE_URL` | `None` | Full PostgreSQL SQLAlchemy URL (takes precedence over `POSTGRES_*`) |
+| `POSTGRES_HOST` | `"localhost"` | PostgreSQL host (used when `DATABASE_URL` is unset) |
+| `POSTGRES_PORT` | `5432` | PostgreSQL port |
+| `POSTGRES_DB` | `"serviceshub"` | Target database name |
+| `POSTGRES_USER` | `None` | Database username (no default credential) |
+| `POSTGRES_PASSWORD` | `None` | Database password (`SecretStr`, no default credential) |
+| `POSTGRES_SSLMODE` | `None` | Optional PostgreSQL SSL mode (`disable` .. `verify-full`) |
+| `DB_POOL_SIZE` | `5` | Persistent connections in SQLAlchemy pool |
+| `DB_MAX_OVERFLOW` | `10` | Maximum burst overflow connections |
+| `DB_POOL_TIMEOUT` | `30` | Pool checkout wait timeout (seconds) |
+| `DB_POOL_RECYCLE` | `1800` | Maximum connection age before recycle (seconds) |
+| `DB_POOL_PRE_PING` | `true` | Validate pooled connections before checkout |
+| `DB_CONNECT_TIMEOUT` | `5` | `psycopg` TCP connect timeout (seconds) |
+| `DB_ECHO` | `false` | SQLAlchemy SQL logging flag |
+
+---
+
+### 5. Local Setup & Run Commands
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+Copy-Item .env.example .env
+# Edit backend\.env with your local PostgreSQL credentials and SECRET_KEY
+
+# Run the FastAPI server
+.\.venv\Scripts\uvicorn.exe app.main:app --reload
+
+# Run automated tests
+.\.venv\Scripts\pytest.exe -v
+```
+
+---
+
+### 6. Verification & Test Results
+
+- **Installed Driver & ORM:** Verified `sqlalchemy==2.1.9` and `psycopg==3.3.9` in `backend\.venv`.
+- **Automated Test Suite (`backend\.venv\Scripts\pytest.exe -v`):** **19 passed** (`tests/test_health.py` + `tests/test_config_and_db.py`):
+  - Verified zero hardcoded database credentials in `Settings`.
+  - Verified `DATABASE_URL` normalization (`postgresql://` -> `postgresql+psycopg://`), `POSTGRES_*` URL assembly, validation errors, `SecretStr` masking, and `redact_database_url()`.
+  - Verified PostgreSQL engine pool parameters, singleton engine/session-factory reuse across requests, and `dispose_engine()`.
+  - Verified `get_db()` and `session_scope()` session creation, `SELECT 1` execution (using ephemeral SQLite in `test` mode), rollback on exception, and `close()` cleanup.
+  - Verified `GET /api/v1/health/db` returns `200 OK` when connected and sanitized `503 SERVICE_UNAVAILABLE` without exposing credentials in API responses or logs when unconfigured or failing.
+- **Application Startup & Live Local PostgreSQL Check:**
+  - Started `uvicorn app.main:app` on `127.0.0.1:8000` and verified `GET /` (`200`), `GET /health` (`200`), and `GET /api/v1/health/db` (`503` when `.env` is unconfigured).
+  - Verified local PostgreSQL 17 service (`postgresql-x64-17`) is running and accepting connections on `localhost:5432` via `pg_isready`, and verified `psycopg` v3 attempted TCP connection to PostgreSQL 17 and cleanly mapped PostgreSQL `OperationalError` (`FATAL: password authentication failed`) to a sanitized `503 SERVICE_UNAVAILABLE` response with masked password in logs.
+  - **Not verified:** Authenticated `SELECT 1` against a live provisioned `serviceshub` PostgreSQL database was not run because no local `.env` or PostgreSQL database credentials were present in the workspace environment. Once `backend/.env` is populated with valid local PostgreSQL credentials, `GET /api/v1/health/db` will verify authenticated live connectivity.

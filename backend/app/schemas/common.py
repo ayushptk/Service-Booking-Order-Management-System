@@ -14,6 +14,12 @@ class HealthResponse(BaseModel):
     version: str
 
 
+class DatabaseHealthResponse(HealthResponse):
+    """Health check payload including database connectivity state."""
+
+    database: str = "connected"
+
+
 class MessageResponse(BaseModel):
     """Standard message response payload."""
 

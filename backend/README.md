@@ -10,6 +10,8 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
+Edit `backend\.env` with your local PostgreSQL credentials (`DATABASE_URL` or `POSTGRES_*` variables) and a strong `SECRET_KEY`.
+
 ## Run Development Server
 
 ```powershell
@@ -19,7 +21,9 @@ cd backend
 
 - API: http://127.0.0.1:8000
 - Interactive Docs (Swagger UI): http://127.0.0.1:8000/docs
-- Health Check: http://127.0.0.1:8000/health
+- Health Check (Liveness): http://127.0.0.1:8000/health
+- Versioned Health Check: http://127.0.0.1:8000/api/v1/health
+- Database Connectivity Check: http://127.0.0.1:8000/api/v1/health/db
 
 ## Run Tests
 

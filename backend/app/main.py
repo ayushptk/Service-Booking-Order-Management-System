@@ -1,28 +1,53 @@
 """FastAPI application entry point."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
-from app.core.config import settings
+from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
+from app.db.session import dispose_engine, get_engine
 from app.schemas.common import HealthResponse
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
+    """Manage application startup diagnostics and clean database pool disposal."""
+    active_settings = get_settings()
+    if active_settings.is_database_configured:
+        logger.info("Configured database target: %s", active_settings.safe_database_url)
+        get_engine()
+    else:
+        logger.warning("Database connection is not configured in environment settings")
+
+    try:
+        yield
+    finally:
+        dispose_engine()
 
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application instance."""
+    active_settings = get_settings()
     application = FastAPI(
-        title=settings.app_name,
-        version=settings.app_version,
-        debug=settings.debug,
-        openapi_url=f"{settings.api_v1_prefix}/openapi.json",
+        title=active_settings.app_name,
+        version=active_settings.app_version,
+        debug=active_settings.debug,
+        openapi_url=f"{active_settings.api_v1_prefix}/openapi.json",
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.frontend_url],
+        allow_origins=[active_settings.frontend_url],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -30,17 +55,18 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(application)
 
-    application.include_router(api_router, prefix=settings.api_v1_prefix)
+    application.include_router(api_router, prefix=active_settings.api_v1_prefix)
 
     @application.get("/", tags=["root"])
     def read_root() -> dict[str, str]:
         """Return basic API metadata and documentation links."""
         return {
-            "message": f"Welcome to {settings.app_name}",
-            "version": settings.app_version,
-            "api_v1": settings.api_v1_prefix,
+            "message": f"Welcome to {active_settings.app_name}",
+            "version": active_settings.app_version,
+            "api_v1": active_settings.api_v1_prefix,
             "docs": "/docs",
-            "health": f"{settings.api_v1_prefix}/health",
+            "health": f"{active_settings.api_v1_prefix}/health",
+            "db_health": f"{active_settings.api_v1_prefix}/health/db",
         }
 
     @application.get("/health", response_model=HealthResponse, tags=["health"])
@@ -48,9 +74,9 @@ def create_app() -> FastAPI:
         """Unversioned health probe for infrastructure and container checks."""
         return HealthResponse(
             status="ok",
-            service=settings.app_name,
-            environment=settings.environment,
-            version=settings.app_version,
+            service=active_settings.app_name,
+            environment=active_settings.environment,
+            version=active_settings.app_version,
         )
 
     return application

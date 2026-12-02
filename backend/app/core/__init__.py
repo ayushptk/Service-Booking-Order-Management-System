@@ -1,6 +1,6 @@
 """Core configuration, exception handling, and security boundaries."""
 
-from app.core.config import Settings, get_settings, settings
+from app.core.config import Settings, get_settings, redact_database_url, settings
 from app.core.exceptions import (
     AppException,
     BadRequestError,
@@ -22,6 +22,7 @@ __all__ = [
     "Settings",
     "UnauthorizedError",
     "get_settings",
+    "redact_database_url",
     "register_exception_handlers",
     "settings",
 ]
