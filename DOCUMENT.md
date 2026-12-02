@@ -1,0 +1,461 @@
+# ServiceHub — System Architecture & Engineering Documentation
+
+> **Project:** Service Booking & Order Management System (`Serviceshub`)  
+> **Database:** PostgreSQL (via `psycopg` v3)
+
+---
+
+## Progress Tracker
+
+| Part | Scope | Status |
+| :--- | :--- | :--- |
+| **Part 1** | Repository, Backend & Environment Setup | Completed |
+| **Part 2** | Database Design & Architecture (PostgreSQL + ER Diagram) | Completed |
+| **Part 3** | Backend Architecture (FastAPI Layering, Versioning & DI) | Completed |
+| **Part 4** | SQLAlchemy Models & Alembic Migrations | Not Started |
+
+---
+
+## Part 1 — Existing Backend Baseline (Verified)
+
+- **Backend Framework:** FastAPI application in [`backend/app/main.py`](backend/app/main.py) with CORS configured for `FRONTEND_URL` (`http://localhost:3000`) and health endpoints (`/`, `/health`, `/api/v1/health`).
+- **Configuration:** [`backend/app/core/config.py`](backend/app/core/config.py) defines `Settings` using `pydantic_settings` with `database_url` defaulting to `postgresql+psycopg://postgres:postgres@localhost:5432/serviceshub`.
+- **Database Tooling (Installed, Not Yet Modeled):** `sqlalchemy==2.1.9`, `alembic==1.20.1`, and `psycopg[binary]==3.3.9` are declared in [`backend/requirements.txt`](backend/requirements.txt).
+- **Frontend:** Next.js application in `frontend/`.
+
+---
+
+## Part 2 — Database Design and Architecture
+
+### 1. Entity Relationship Explanation
+
+The relational model is normalized (3NF) around **three core entities** with no redundant or speculative tables:
+
+1. **`users`** — Stores registered accounts (`CUSTOMER` and `ADMIN`), authentication credentials, active status, and account audit timestamps.
+2. **`services`** — Stores the service catalog offered on ServiceHub (name, URL slug, description, current monetary price, duration in minutes, active status, and timestamps).
+3. **`bookings`** — Stores customer service reservations, linking one user (`user_id`) and one service (`service_id`), along with scheduling fields, lifecycle status, customer notes, and an immutable `price_snapshot`.
+
+#### Cardinality & Ownership Rules
+
+- **`users` (1) $\longrightarrow$ `bookings` (N):** One user can create zero or many bookings over time. Every booking must belong to exactly one user (`user_id NOT NULL`).
+- **`services` (1) $\longrightarrow$ `bookings` (N):** One service can be booked zero or many times. Every booking must reference exactly one service (`service_id NOT NULL`).
+- **`users` $\longleftrightarrow$ `services` (via `bookings`):** A user may book the same service multiple times on different dates/times, so `(user_id, service_id)` is **not** unique on `bookings`.
+- **Ownership & Authorization:**
+  - `CUSTOMER` users own only bookings where `bookings.user_id = current_user.id` and cannot view or modify another customer's bookings.
+  - `ADMIN` users manage the service catalog (`services`) and can view/manage all `bookings` across customers.
+
+---
+
+### 2. Entity-Relationship (ER) Diagram
+
+```mermaid
+erDiagram
+    USERS {
+        uuid id PK "DEFAULT gen_random_uuid()"
+        varchar full_name "NOT NULL, 2..120 chars"
+        varchar email UK "NOT NULL, lowercase unique"
+        text hashed_password "NOT NULL"
+        user_role role "NOT NULL, CUSTOMER | ADMIN"
+        boolean is_active "NOT NULL, DEFAULT true"
+        timestamptz created_at "NOT NULL, DEFAULT now()"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    SERVICES {
+        uuid id PK "DEFAULT gen_random_uuid()"
+        varchar name "NOT NULL, 2..150 chars"
+        varchar slug UK "NOT NULL, URL-safe unique"
+        text description "Nullable"
+        numeric price "NOT NULL, NUMERIC(10,2) >= 0"
+        integer duration_minutes "NOT NULL, 1..1440"
+        boolean is_active "NOT NULL, DEFAULT true"
+        timestamptz created_at "NOT NULL, DEFAULT now()"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    BOOKINGS {
+        uuid id PK "DEFAULT gen_random_uuid()"
+        uuid user_id FK "NOT NULL, ON DELETE RESTRICT"
+        uuid service_id FK "NOT NULL, ON DELETE RESTRICT"
+        date booking_date "NOT NULL"
+        time start_time "NOT NULL"
+        time end_time "NOT NULL, > start_time"
+        numeric price_snapshot "NOT NULL, NUMERIC(10,2) >= 0"
+        text notes "Nullable"
+        booking_status status "NOT NULL, DEFAULT PENDING"
+        timestamptz created_at "NOT NULL, DEFAULT now()"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    USERS ||--o{ BOOKINGS : "creates"
+    SERVICES ||--o{ BOOKINGS : "is reserved by"
+```
+
+---
+
+### 3. Database Schema Specification
+
+#### Domain Enums
+
+- **`user_role`**: `'CUSTOMER'`, `'ADMIN'`
+- **`booking_status`**: `'PENDING'`, `'CONFIRMED'`, `'IN_PROGRESS'`, `'COMPLETED'`, `'CANCELLED'`
+
+#### Table 1: `users`
+
+| Column | PostgreSQL Type | Nullable | Default | Constraints & Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `UUID` | `NOT NULL` | `gen_random_uuid()` | Primary key. |
+| `full_name` | `VARCHAR(120)` | `NOT NULL` | — | Display name; `CHECK (length(btrim(full_name)) >= 2)`. |
+| `email` | `VARCHAR(255)` | `NOT NULL` | — | Login email; `CHECK (email = lower(email))` + case-insensitive unique index. |
+| `hashed_password` | `TEXT` | `NOT NULL` | — | Password hash (Argon2/bcrypt via `pwdlib`); `TEXT` avoids truncating future hash formats. |
+| `role` | `user_role` | `NOT NULL` | `'CUSTOMER'` | Role-based access control (`CUSTOMER` or `ADMIN`). |
+| `is_active` | `BOOLEAN` | `NOT NULL` | `TRUE` | Soft deactivation flag preserving historical booking attribution. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL` | `NOW()` | UTC-normalized creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | `NOW()` | UTC-normalized last update timestamp (updated by trigger / ORM). |
+
+#### Table 2: `services`
+
+| Column | PostgreSQL Type | Nullable | Default | Constraints & Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `UUID` | `NOT NULL` | `gen_random_uuid()` | Primary key. |
+| `name` | `VARCHAR(150)` | `NOT NULL` | — | Service display title; `CHECK (length(btrim(name)) >= 2)`. |
+| `slug` | `VARCHAR(160)` | `NOT NULL` | — | Unique URL-safe identifier; `UNIQUE`, `CHECK (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$')`. |
+| `description` | `TEXT` | `NULL` | `NULL` | Optional detailed service description. |
+| `price` | `NUMERIC(10, 2)` | `NOT NULL` | — | Exact fixed-point decimal price; `CHECK (price >= 0)`. |
+| `duration_minutes` | `INTEGER` | `NOT NULL` | — | Standard duration in minutes; `CHECK (duration_minutes > 0 AND duration_minutes <= 1440)`. |
+| `is_active` | `BOOLEAN` | `NOT NULL` | `TRUE` | Controls catalog availability without deleting past-booked services. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL` | `NOW()` | UTC-normalized creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | `NOW()` | UTC-normalized last update timestamp. |
+
+#### Table 3: `bookings`
+
+| Column | PostgreSQL Type | Nullable | Default | Constraints & Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `UUID` | `NOT NULL` | `gen_random_uuid()` | Primary key. |
+| `user_id` | `UUID` | `NOT NULL` | — | FK $\to$ `users(id) ON DELETE RESTRICT`. Identifies booking owner. |
+| `service_id` | `UUID` | `NOT NULL` | — | FK $\to$ `services(id) ON DELETE RESTRICT`. Identifies booked service. |
+| `booking_date` | `DATE` | `NOT NULL` | — | Scheduled calendar date. |
+| `start_time` | `TIME` | `NOT NULL` | — | Scheduled start time. |
+| `end_time` | `TIME` | `NOT NULL` | — | Scheduled end time; `CHECK (end_time > start_time)`. |
+| `price_snapshot` | `NUMERIC(10, 2)` | `NOT NULL` | — | Exact copy of `services.price` at booking creation; `CHECK (price_snapshot >= 0)`. |
+| `notes` | `TEXT` | `NULL` | `NULL` | Optional customer instructions or order notes. |
+| `status` | `booking_status` | `NOT NULL` | `'PENDING'` | Booking lifecycle state (`PENDING`, `CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`). |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL` | `NOW()` | UTC-normalized creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | `NOW()` | UTC-normalized last update timestamp. |
+
+---
+
+### 4. Primary Key & Foreign Key Explanation
+
+#### Primary Keys (`UUID`)
+- All three tables use `UUID` primary keys generated via PostgreSQL's built-in `gen_random_uuid()`.
+- **Why `UUID` instead of `SERIAL` / `BIGSERIAL`:**
+  - Prevents sequential ID enumeration in API URLs (e.g., `/bookings/101`, `/bookings/102`).
+  - Avoids exposing user or order growth metrics externally.
+  - Simplifies future distributed ID generation or multi-environment data merging.
+
+#### Foreign Keys & Deletion Behavior (`ON DELETE RESTRICT`)
+- `bookings.user_id` $\to$ `users.id` (`ON DELETE RESTRICT`)
+- `bookings.service_id` $\to$ `services.id` (`ON DELETE RESTRICT`)
+- **Why `ON DELETE RESTRICT`:**
+  - **`ON DELETE CASCADE` is unsafe:** Deleting a user or service would silently erase historical orders and financial audit records (`price_snapshot`).
+  - **`ON DELETE SET NULL` is invalid:** Every booking requires an owning customer and a valid service (`NOT NULL`).
+  - **Lifecycle handling:** Users and services are deactivated via `is_active = FALSE` (soft deactivation) rather than hard-deleted, preserving referential integrity and all historical bookings.
+
+---
+
+### 5. Index & Constraint Strategy
+
+PostgreSQL creates indexes for `PRIMARY KEY` and `UNIQUE` constraints automatically, **but does not automatically index foreign keys**. The following indexes and constraints are required:
+
+| Table | Name | Definition / Type | Purpose |
+| :--- | :--- | :--- | :--- |
+| `users` | `uq_users_email_lower` | `UNIQUE (lower(email))` (B-tree) | Guarantees case-insensitive email uniqueness and fast authentication lookups. |
+| `users` | `idx_users_role_active` | `(role) WHERE is_active = TRUE` (Partial B-tree) | Accelerates admin queries filtering active accounts by role. |
+| `services` | `uq_services_slug` | `UNIQUE (slug)` (B-tree) | Ensures unique URL slugs and fast slug-based lookups. |
+| `services` | `idx_services_active_name` | `(name) WHERE is_active = TRUE` (Partial B-tree) | Speeds up public service catalog queries (`is_active = TRUE ORDER BY name`). |
+| `bookings` | `idx_bookings_user_date` | `(user_id, booking_date DESC, start_time DESC)` (Composite B-tree) | Speeds up customer *"My Bookings"* history queries and FK checks. |
+| `bookings` | `idx_bookings_service_date_status` | `(service_id, booking_date, status)` (Composite B-tree) | Speeds up daily availability checks and admin schedule filtering. |
+| `bookings` | `excl_bookings_no_overlap` | `EXCLUDE USING gist (service_id WITH =, tsrange(booking_date + start_time, booking_date + end_time, '[)') WITH &&) WHERE (status <> 'CANCELLED')` | Atomically prevents double-booked overlapping slots for the same service. |
+
+#### Check Constraints Summary
+- `users`: non-empty `full_name`; lowercase-normalized `email`.
+- `services`: non-empty `name`; valid lowercase hyphenated `slug`; `price >= 0`; `duration_minutes` between `1` and `1440`.
+- `bookings`: `end_time > start_time`; `price_snapshot >= 0`.
+
+---
+
+### 6. Booking Integrity, Pricing Snapshot & Concurrency Considerations
+
+#### Historical Price Preservation (`price_snapshot`)
+- Service prices in `services.price` represent the **current catalog price** and can be updated by an `ADMIN` at any time.
+- When a booking is created, the backend copies `services.price` into `bookings.price_snapshot` inside the same database transaction.
+- All booking receipts, order totals, and revenue queries read `bookings.price_snapshot`, never `services.price`, guaranteeing historical bookings retain their original price.
+- **Monetary Precision:** Both `price` and `price_snapshot` use `NUMERIC(10, 2)` (exact fixed-point decimal) rather than `FLOAT`/`DOUBLE PRECISION`, avoiding IEEE-754 binary rounding errors.
+
+#### Concurrent Booking Prevention
+- Application-level pre-checks (`SELECT` before `INSERT`) are vulnerable to **TOCTOU race conditions** when two users submit overlapping requests simultaneously.
+- To prevent double-booking at the database engine level, `bookings` uses PostgreSQL's **`btree_gist`** extension and a **partial GiST exclusion constraint**:
+  - `service_id WITH =` scopes conflict detection per service.
+  - `tsrange(booking_date + start_time, booking_date + end_time, '[)') WITH &&` uses half-open `[)` intervals so back-to-back bookings (`10:00–11:00` and `11:00–12:00`) do **not** conflict, while overlapping windows (`10:00–11:00` and `10:30–11:30`) are rejected.
+  - `WHERE (status <> 'CANCELLED')` ensures cancelled bookings release their time slot immediately for future bookings.
+  - Concurrent conflicting writes fail atomically with PostgreSQL `exclusion_violation` (`23P01`), which the API layer maps cleanly to `409 Conflict`.
+- Additionally, creating a booking wraps the `services` lookup (`WHERE id = :service_id AND is_active = TRUE`) and `bookings` insert in a single transaction so bookings cannot be created against deactivated services.
+
+---
+
+### 7. Reference PostgreSQL DDL (Design Verification Only)
+
+> **Note:** Provided as the authoritative database design specification. SQLAlchemy models and Alembic migrations will be implemented in Part 3.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+CREATE TYPE user_role AS ENUM ('CUSTOMER', 'ADMIN');
+CREATE TYPE booking_status AS ENUM (
+    'PENDING',
+    'CONFIRMED',
+    'IN_PROGRESS',
+    'COMPLETED',
+    'CANCELLED'
+);
+
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TABLE users (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    full_name       VARCHAR(120) NOT NULL,
+    email           VARCHAR(255) NOT NULL,
+    hashed_password TEXT NOT NULL,
+    role            user_role NOT NULL DEFAULT 'CUSTOMER',
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_users_full_name_nonempty CHECK (length(btrim(full_name)) >= 2),
+    CONSTRAINT chk_users_email_lowercase    CHECK (email = lower(email))
+);
+
+CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email));
+CREATE INDEX idx_users_role_active ON users (role) WHERE is_active = TRUE;
+
+CREATE TRIGGER trg_users_updated_at
+    BEFORE UPDATE ON users
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE services (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name             VARCHAR(150) NOT NULL,
+    slug             VARCHAR(160) NOT NULL,
+    description      TEXT,
+    price            NUMERIC(10, 2) NOT NULL,
+    duration_minutes INTEGER NOT NULL,
+    is_active        BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT uq_services_slug            UNIQUE (slug),
+    CONSTRAINT chk_services_name_nonempty  CHECK (length(btrim(name)) >= 2),
+    CONSTRAINT chk_services_slug_format    CHECK (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'),
+    CONSTRAINT chk_services_price_nonneg   CHECK (price >= 0),
+    CONSTRAINT chk_services_duration_valid CHECK (duration_minutes > 0 AND duration_minutes <= 1440)
+);
+
+CREATE INDEX idx_services_active_name ON services (name) WHERE is_active = TRUE;
+
+CREATE TRIGGER trg_services_updated_at
+    BEFORE UPDATE ON services
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE bookings (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id        UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    service_id     UUID NOT NULL REFERENCES services(id) ON DELETE RESTRICT,
+    booking_date   DATE NOT NULL,
+    start_time     TIME NOT NULL,
+    end_time       TIME NOT NULL,
+    price_snapshot NUMERIC(10, 2) NOT NULL,
+    notes          TEXT,
+    status         booking_status NOT NULL DEFAULT 'PENDING',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_bookings_time_order   CHECK (end_time > start_time),
+    CONSTRAINT chk_bookings_price_nonneg CHECK (price_snapshot >= 0),
+    CONSTRAINT excl_bookings_no_overlap
+        EXCLUDE USING gist (
+            service_id WITH =,
+            tsrange(booking_date + start_time, booking_date + end_time, '[)') WITH &&
+        )
+        WHERE (status <> 'CANCELLED')
+);
+
+CREATE INDEX idx_bookings_user_date ON bookings (user_id, booking_date DESC, start_time DESC);
+CREATE INDEX idx_bookings_service_date_status ON bookings (service_id, booking_date, status);
+
+CREATE TRIGGER trg_bookings_updated_at
+    BEFORE UPDATE ON bookings
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+```
+
+---
+
+### 8. Design Assumptions
+
+1. **Single exclusive resource per service:** Each active service represents one bookable resource/slot stream at a time (hence `service_id WITH =` in the overlap constraint). Multi-staff capacity is intentionally out of scope for this phase.
+2. **Same-day, single-timezone scheduling:** Bookings occur on a single calendar day (`end_time > start_time`) within the business's operating timezone. Multi-timezone or overnight spans would later replace `booking_date + start_time / end_time` with `TIMESTAMPTZ` pairs.
+3. **Single currency:** `NUMERIC(10, 2)` assumes one currency across the platform; multi-currency support would later add an ISO-4217 `currency CHAR(3)` column alongside `price` and `price_snapshot`.
+4. **End time calculation:** `end_time` is derived or validated on booking creation from `start_time + services.duration_minutes` and stored explicitly on `bookings` so later edits to `services.duration_minutes` do not shift existing appointments.
+5. **Email normalization:** The application layer strips whitespace and lowercases `email` before persistence, reinforced by `chk_users_email_lowercase` and `uq_users_email_lower`.
+6. **Status transitions:** Valid booking state transitions (`PENDING -> CONFIRMED -> IN_PROGRESS -> COMPLETED`, and cancellation rules) and ownership checks (`CUSTOMER` vs `ADMIN`) are enforced in the application/service layer.
+
+---
+
+### 9. Requirements Verification Checklist
+
+- [x] Normalized 3-table schema (`users`, `services`, `bookings`) with no unnecessary entities.
+- [x] Roles restricted to `CUSTOMER` and `ADMIN`.
+- [x] Booking statuses cover `PENDING`, `CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, and `CANCELLED`.
+- [x] Monetary fields use `NUMERIC(10, 2)` (no floating-point types).
+- [x] Historical booking prices preserved via `bookings.price_snapshot`.
+- [x] Deactivated services (`is_active = FALSE`) preserve historical bookings via `ON DELETE RESTRICT`.
+- [x] Concurrent overlapping bookings prevented atomically via `btree_gist` exclusion constraint.
+- [x] Audit timestamps (`created_at`, `updated_at`) included on all tables.
+- [x] No SQLAlchemy models or Alembic migrations created yet (deferred to Part 3).
+
+
+---
+
+## Part 3 — Backend Architecture
+
+### 1. Directory Structure & Folder Responsibilities
+
+```text
+backend/
+├── app/
+│   ├── __init__.py
+│   ├── main.py                  # FastAPI app factory, middleware, exception handlers, router mount
+│   ├── api/
+│   │   ├── __init__.py
+│   │   ├── deps.py              # Reusable FastAPI Depends providers (SettingsDep, DBSession, PaginationDep)
+│   │   └── v1/
+│   │       ├── __init__.py
+│   │       ├── router.py        # Aggregates all /api/v1 feature routers
+│   │       └── routes/
+│   │           ├── __init__.py
+│   │           └── health.py    # Versioned /api/v1/health endpoint
+│   ├── core/
+│   │   ├── __init__.py
+│   │   ├── config.py            # Cached Pydantic BaseSettings & environment configuration
+│   │   ├── exceptions.py        # AppException hierarchy & global FastAPI error handlers
+│   │   └── security.py          # Security boundary (reserved for auth/JWT/password hashing)
+│   ├── db/
+│   │   ├── __init__.py
+│   │   ├── base.py              # SQLAlchemy DeclarativeBase + PostgreSQL naming conventions
+│   │   └── session.py           # Engine, SessionLocal factory, and get_db() generator
+│   ├── models/
+│   │   └── __init__.py          # Package boundary for SQLAlchemy entity models (next part)
+│   ├── schemas/
+│   │   ├── __init__.py
+│   │   └── common.py            # Shared Pydantic response, error, and pagination schemas
+│   └── services/
+│       └── __init__.py          # Package boundary for domain business logic services
+└── tests/
+    ├── __init__.py
+    └── test_health.py           # Startup, API versioning, routing, DI, and error envelope tests
+```
+
+| Package / File | Responsibility | What Must NOT Live Here |
+| :--- | :--- | :--- |
+| `app/main.py` | Application factory (`create_app()`), CORS middleware, exception handler registration, root probes, mounting `api_router` under `/api/v1`. | Business logic, SQL queries, or individual feature route implementations. |
+| `app/api/deps.py` | Shared `Annotated[..., Depends(...)]` aliases (`SettingsDep`, `DBSession`, `PaginationDep`). | Direct DB queries or business rules. |
+| `app/api/v1/` | HTTP transport layer: request parsing, status codes, response serialization, and delegating to services. | SQLAlchemy transactions, password hashing, or domain state transitions. |
+| `app/core/` | Cross-cutting configuration (`config.py`), error hierarchy & handlers (`exceptions.py`), and security primitives boundary (`security.py`). | Imports from `db/`, `models/`, `schemas/`, `services/`, or `api/`. |
+| `app/db/` | SQLAlchemy `Base` metadata (`base.py` with PostgreSQL constraint naming conventions), `engine`, `SessionLocal`, and `get_db()` lifecycle (`session.py`). | Domain models or feature queries. |
+| `app/models/` | SQLAlchemy ORM table definitions (`User`, `Service`, `Booking` in the next part). | Pydantic validation schemas or HTTP exceptions. |
+| `app/schemas/` | Pydantic request/response contracts and shared envelopes (`HealthResponse`, `MessageResponse`, `ErrorResponse`, `PaginationParams`). | SQLAlchemy sessions or route handlers. |
+| `app/services/` | Domain use cases, transaction boundaries, ownership checks, and business rules. | `FastAPI` `Request`/`Response` objects or HTTP routing. |
+| `tests/` | Automated `TestClient` and unit/integration tests covering routing, DI, and error contracts. | Production runtime config mutations without `dependency_overrides`. |
+
+---
+
+### 2. Dependency Flow & Circular Import Prevention
+
+Imports follow a strict **directed acyclic graph (DAG)** from outer transport layers inward toward `core` and `db`:
+
+```mermaid
+flowchart TD
+    MAIN["app.main"] --> API_V1["app.api.v1.router"]
+    MAIN --> CORE["app.core (config, exceptions)"]
+    API_V1 --> ROUTES["app.api.v1.routes.*"]
+    ROUTES --> DEPS["app.api.deps"]
+    ROUTES --> SCHEMAS["app.schemas.*"]
+    ROUTES --> SERVICES["app.services.*"]
+    DEPS --> CORE
+    DEPS --> DB["app.db.session"]
+    DEPS --> SCHEMAS
+    SERVICES --> CORE
+    SERVICES --> MODELS["app.models.*"]
+    SERVICES --> SCHEMAS
+    MODELS --> DB_BASE["app.db.base"]
+    DB --> CORE
+```
+
+**Anti-circular-import rules:**
+1. **`core/` is a leaf layer:** It depends only on standard library, Pydantic, and FastAPI/Starlette — never on `db`, `models`, `schemas`, `services`, or `api`.
+2. **`db/base.py` is isolated from `db/session.py`:** `models/` imports `Base` from `app.db.base`, while `api/deps.py` imports `get_db` from `app.db.session`, keeping Alembic model discovery decoupled from engine initialization.
+3. **`services/` never imports `api/`:** Services raise `AppException` subclasses (`NotFoundError`, `ConflictError`, `ForbiddenError`, etc.) defined in `app.core.exceptions` instead of `fastapi.HTTPException`, keeping business logic framework-agnostic and unit-testable.
+
+---
+
+### 3. API Versioning Strategy
+
+- All feature endpoints live under `app/api/v1/routes/` and are aggregated in [`backend/app/api/v1/router.py`](backend/app/api/v1/router.py) as `api_router`.
+- `create_app()` mounts `api_router` at `settings.api_v1_prefix` (`"/api/v1"`), and serves the OpenAPI schema at `"/api/v1/openapi.json"`.
+- Unversioned `/` and `/health` remain at the root purely as metadata/infrastructure health probes, while versioned clients target `/api/v1/...`.
+- Future breaking API revisions (`v2`) can coexist cleanly under `app/api/v2/` without altering `services/` or `models/`.
+
+---
+
+### 4. Dependency Injection & Endpoint / Business-Logic Separation
+
+- **Configuration (`SettingsDep`):** `get_settings()` in `app/core/config.py` uses `@lru_cache`, allowing FastAPI `app.dependency_overrides[get_settings]` in tests while avoiding repeated `.env` parsing in production.
+- **Database Session (`DBSession`):** `get_db()` yields one SQLAlchemy `Session` per request and guarantees cleanup in `finally: db.close()`. Route handlers inject `db: DBSession` and pass it into service functions.
+- **Pagination (`PaginationDep`):** `get_pagination_params()` centralizes `limit` (`1..100`, default `20`) and `offset` (`>= 0`) validation across future list endpoints.
+- **Thin Routes / Rich Services:** Route handlers validate HTTP input via Pydantic schemas, invoke a service function with `(db, ...)`, and return a response schema. Business rules and transaction commits/rollbacks stay inside `app/services/`.
+
+---
+
+### 5. Consistent Response & Error-Handling Strategy
+
+All errors—domain exceptions, Pydantic validation errors, HTTP 404/405 errors, and unexpected 500 errors—are normalized by `register_exception_handlers()` in [`backend/app/core/exceptions.py`](backend/app/core/exceptions.py) into the single `ErrorResponse` envelope defined in [`backend/app/schemas/common.py`](backend/app/schemas/common.py):
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "Resource not found",
+    "details": null
+  }
+}
+```
+
+- **`AppException` hierarchy:** `BadRequestError` (`400`), `UnauthorizedError` (`401`), `ForbiddenError` (`403`), `NotFoundError` (`404`), `ConflictError` (`409`), and `ServiceUnavailableError` (`503`).
+- **`RequestValidationError` (`422`):** Returns `code: "VALIDATION_ERROR"` with `jsonable_encoder(exc.errors())` in `details`.
+- **`StarletteHTTPException`:** Maps framework HTTP errors (e.g., unknown route `404`) to `code: "HTTP_<status>"`.
+- **Unhandled `Exception` (`500`):** Logs the traceback server-side and returns a generic `"INTERNAL_SERVER_ERROR"` payload without leaking internal details.
+
+---
+
+### 6. Important Design Decisions
+
+1. **Application Factory (`create_app()`):** Wrapping app instantiation in `create_app()` allows clean configuration, middleware wiring, and isolated test instantiation while exporting `app = create_app()` for Uvicorn (`uvicorn app.main:app`).
+2. **PostgreSQL Naming Convention in `db/base.py`:** `POSTGRES_NAMING_CONVENTION` on `Base.metadata` guarantees deterministic names for indexes, unique constraints, check constraints, foreign keys, and primary keys ahead of SQLAlchemy modeling and Alembic migrations.
+3. **No Premature Repositories or Abstract Base Services:** Services operate directly on SQLAlchemy `Session` and ORM entities once modeled, avoiding redundant repository boilerplate for a 3-entity system.
+4. **Deferred Feature Logic:** Authentication (`security.py`), ORM entities (`models/`), CRUD endpoints, and booking conflict logic are intentionally deferred to their dedicated parts.
