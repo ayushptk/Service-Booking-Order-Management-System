@@ -1,0 +1,1 @@
+"""Serviceshub FastAPI backend package."""
