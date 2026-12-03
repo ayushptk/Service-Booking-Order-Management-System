@@ -12,7 +12,7 @@ flowchart LR
   API --> Alembic[Alembic migrations]
 ```
 
-The frontend contains public, customer, and admin route groups. The backend follows API → services → SQLAlchemy models → PostgreSQL, with shared dependencies for authentication and RBAC. More detail is in [ARCHITECTURE.md](ARCHITECTURE.md), deployment instructions are in [DEPLOYMENT.md](DEPLOYMENT.md), and the evidence-based final review is in [REVIEW.md](REVIEW.md).
+The frontend contains public, customer, and admin route groups. The backend follows API → services → SQLAlchemy models → PostgreSQL, with shared dependencies for authentication and RBAC. More detail is in [ARCHITECTURE.md](ARCHITECTURE.md), and deployment instructions are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Database relationships
 
@@ -60,12 +60,4 @@ cd ..\frontend
 npm run build
 ```
 
-The backend suite has been executed with 47 passing tests. The production frontend build has been executed successfully. Live PostgreSQL/Docker deployment verification requires a configured environment and is not implied by those results.
-
-## Submission checklist
-
-- [ ] Commit source, migrations, tests, `README.md`, `DOCUMENT.md`, and deployment files.
-- [ ] Do not commit `.env`, `.env.local`, passwords, JWT secrets, `.venv`, `node_modules`, `.next`, or database dumps.
-- [ ] Capture customer booking, admin catalog, test output, and Docker-health screenshots.
-- [ ] Prepare non-production demo customer/admin accounts and remove/rotate them after evaluation.
-- [ ] Verify deployed CORS origin, `DEBUG=false`, TLS database URL, migrations, health endpoints, and error monitoring.
+Run these checks against your own configured environment before release. The commands above do not verify a live PostgreSQL or hosted deployment by themselves.

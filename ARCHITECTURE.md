@@ -8,7 +8,7 @@ The booking path calculates `end_time` and `price_snapshot` server-side. Postgre
 
 ## API
 
-API documentation is exposed at `/docs`. Errors use `{ "error": { "code", "message", "details" } }`. Important routes include `/auth/*`, `/services`, `/bookings`, and `/admin/*`. Bearer authentication is documented in OpenAPI.
+The API is mounted under `/api/v1`. Errors use `{ "error": { "code", "message", "details" } }`. Authentication uses bearer tokens; admin routes require the database-backed admin role. The public Swagger, ReDoc, and OpenAPI routes are disabled.
 
 ## Frontend
 
