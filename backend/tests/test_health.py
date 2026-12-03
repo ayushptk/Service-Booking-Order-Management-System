@@ -14,7 +14,7 @@ def test_read_root() -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["api_v1"] == "/api/v1"
-    assert data["docs"] == "/docs"
+    assert "docs" not in data
     assert data["health"] == "/api/v1/health"
 
 
@@ -34,11 +34,9 @@ def test_v1_health_check() -> None:
     assert data["environment"] == "development"
 
 
-def test_openapi_schema_served_under_v1() -> None:
-    response = client.get("/api/v1/openapi.json")
-    assert response.status_code == 200
-    schema = response.json()
-    assert "/api/v1/health" in schema["paths"]
+def test_interactive_docs_and_schema_are_disabled() -> None:
+    for path in ("/docs", "/redoc", "/api/v1/openapi.json"):
+        assert client.get(path).status_code == 404
 
 
 def test_consistent_404_error_envelope() -> None:

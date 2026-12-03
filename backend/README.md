@@ -20,7 +20,7 @@ cd backend
 ```
 
 - API: http://127.0.0.1:8000
-- Interactive Docs (Swagger UI): http://127.0.0.1:8000/docs
+- Swagger UI, ReDoc, and the public OpenAPI route are disabled.
 - Health Check (Liveness): http://127.0.0.1:8000/health
 - Versioned Health Check: http://127.0.0.1:8000/api/v1/health
 - Database Connectivity Check: http://127.0.0.1:8000/api/v1/health/db

@@ -44,7 +44,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`; Swagger is at `http://localhost:8000/docs`.
+Open `http://localhost:3000`. The API documentation UI and public OpenAPI route are disabled.
 
 ## Environment guide
 
@@ -66,6 +66,6 @@ The backend suite has been executed with 47 passing tests. The production fronte
 
 - [ ] Commit source, migrations, tests, `README.md`, `DOCUMENT.md`, and deployment files.
 - [ ] Do not commit `.env`, `.env.local`, passwords, JWT secrets, `.venv`, `node_modules`, `.next`, or database dumps.
-- [ ] Capture Swagger, customer booking, admin catalog, test output, and Docker-health screenshots.
+- [ ] Capture customer booking, admin catalog, test output, and Docker-health screenshots.
 - [ ] Prepare non-production demo customer/admin accounts and remove/rotate them after evaluation.
 - [ ] Verify deployed CORS origin, `DEBUG=false`, TLS database URL, migrations, health endpoints, and error monitoring.

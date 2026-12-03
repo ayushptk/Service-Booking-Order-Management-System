@@ -51,9 +51,9 @@ def create_app() -> FastAPI:
             {"name": "health", "description": "Application and database health probes."},
         ],
         debug=active_settings.debug,
-        openapi_url=f"{active_settings.api_v1_prefix}/openapi.json",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
         lifespan=lifespan,
     )
 
@@ -73,12 +73,11 @@ def create_app() -> FastAPI:
 
     @application.get("/", tags=["root"])
     def read_root() -> dict[str, str]:
-        """Return basic API metadata and documentation links."""
+        """Return basic API metadata and health links."""
         return {
             "message": f"Welcome to {active_settings.app_name}",
             "version": active_settings.app_version,
             "api_v1": active_settings.api_v1_prefix,
-            "docs": "/docs",
             "health": f"{active_settings.api_v1_prefix}/health",
             "db_health": f"{active_settings.api_v1_prefix}/health/db",
         }

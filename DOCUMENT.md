@@ -425,7 +425,7 @@ flowchart TD
 ### 3. API Versioning Strategy
 
 - All feature endpoints live under `app/api/v1/routes/` and are aggregated in [`backend/app/api/v1/router.py`](backend/app/api/v1/router.py) as `api_router`.
-- `create_app()` mounts `api_router` at `settings.api_v1_prefix` (`"/api/v1"`), and serves the OpenAPI schema at `"/api/v1/openapi.json"`.
+- `create_app()` mounts `api_router` at `settings.api_v1_prefix` (`"/api/v1"`). Swagger UI, ReDoc, and the public OpenAPI schema route are disabled.
 - Unversioned `/` and `/health` remain at the root purely as metadata/infrastructure health probes, while versioned clients target `/api/v1/...`.
 - Future breaking API revisions (`v2`) can coexist cleanly under `app/api/v2/` without altering `services/` or `models/`.
 
