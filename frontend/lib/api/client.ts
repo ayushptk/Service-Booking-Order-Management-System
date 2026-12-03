@@ -4,7 +4,7 @@ let accessToken: string | null = null;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000/api/v1",
+  baseURL: process.env.NEXT_PUBLIC_API_BASE_URL || "https://service-booking-order-management.onrender.com/api/v1",
   timeout: 15000,
   headers: { "Content-Type": "application/json" },
 });
