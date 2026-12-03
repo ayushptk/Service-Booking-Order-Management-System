@@ -18,3 +18,8 @@ def build_booking_list_statement(filters: BookingListFilters) -> Select[tuple[Bo
         statement = statement.where(Booking.user_id == filters.customer_id)
     sort_column = {"booking_date": Booking.booking_date, "created_at": Booking.created_at}[filters.sort_by]
     return statement.order_by(sort_column.asc() if filters.sort_order == "asc" else sort_column.desc())
+
+
+def build_customer_booking_list_statement(customer_id: object) -> Select[tuple[Booking]]:
+    """Scope customer history in SQL, never after records have been loaded."""
+    return select(Booking).where(Booking.user_id == customer_id).order_by(Booking.created_at.desc(), Booking.id)

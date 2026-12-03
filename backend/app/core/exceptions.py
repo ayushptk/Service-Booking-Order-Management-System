@@ -165,7 +165,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 _error_payload(
                     code="VALIDATION_ERROR",
                     message="Request validation failed",
-                    details=exc.errors(),
+                    details=[{"loc": error["loc"], "type": error["type"], "msg": error["msg"]} for error in exc.errors()],
                 )
             ),
         )
@@ -191,9 +191,8 @@ def register_exception_handlers(app: FastAPI) -> None:
         exc: Exception,
     ) -> JSONResponse:
         logger.error(
-            "Unhandled application error (%s): %s",
+            "Unhandled application error (%s)",
             type(exc).__name__,
-            redact_database_url(str(exc)),
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

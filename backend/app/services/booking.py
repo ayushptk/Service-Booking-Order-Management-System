@@ -24,7 +24,7 @@ def _is_exclusion_violation(error: IntegrityError) -> bool:
 
 def create_booking(db: Session, *, customer: User, payload: BookingCreate) -> Booking:
     """Create a pending customer booking using server-owned price and ownership values."""
-    service = db.get(Service, payload.service_id)
+    service = db.get(Service, payload.service_id, with_for_update=True, populate_existing=True)
     if service is None:
         raise ResourceNotFoundError("Service not found")
     if not service.is_active:

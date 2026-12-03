@@ -60,7 +60,9 @@ def create_app() -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[active_settings.frontend_url],
-        allow_credentials=True,
+        # Bearer tokens are sent explicitly in Authorization headers; no browser
+        # cookie credential mode is required for the current authentication design.
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )

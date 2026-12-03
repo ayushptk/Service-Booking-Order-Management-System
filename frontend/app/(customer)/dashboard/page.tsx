@@ -1,1 +1,2 @@
-export default function DashboardPage() { return <p>Customer dashboard architecture placeholder.</p>; }
+import { Dashboard } from "@/components/shared/dashboard";
+export default function Page(){ return <Dashboard/>; }

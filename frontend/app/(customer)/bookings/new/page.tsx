@@ -1,1 +1,6 @@
-export default function NewBookingPage() { return <p>Booking creation architecture placeholder.</p>; }
+"use client";
+import { useSearchParams } from "next/navigation";
+import { useState } from "react";
+import { bookingsApi } from "@/lib/api/bookings";
+import { PageState } from "@/components/customer/states";
+export default function NewBookingPage() { const serviceId = useSearchParams().get("serviceId") || ""; const [message, setMessage] = useState(""); const submit = async (form: FormData) => { try { const booking = await bookingsApi.create({ service_id: serviceId, booking_date: String(form.get("date")), start_time: String(form.get("time")), notes: String(form.get("notes") || "") }); setMessage(`Booking created: ${booking.data.status}`); } catch { setMessage("Booking could not be created. Check availability and try again."); } }; if (!serviceId) return <PageState>Select a service before booking.</PageState>; return <form action={submit} className="max-w-lg space-y-4"><h2 className="text-xl font-semibold">Create booking</h2><label className="block">Date<input className="mt-1 w-full rounded border p-2" name="date" type="date" required /></label><label className="block">Start time<input className="mt-1 w-full rounded border p-2" name="time" type="time" required /></label><label className="block">Notes<textarea className="mt-1 w-full rounded border p-2" name="notes" /></label><button className="rounded bg-primary px-4 py-2 text-primary-foreground">Request booking</button>{message && <p role="status">{message}</p>}</form>; }

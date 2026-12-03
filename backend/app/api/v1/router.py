@@ -5,6 +5,8 @@ from fastapi import APIRouter
 from app.api.v1.routes import admin_listings, auth, booking_lifecycle, bookings, health, services
 
 api_router = APIRouter()
+from app.api.v1.routes import dashboard
+api_router.include_router(dashboard.router)
 api_router.include_router(health.router)
 api_router.include_router(auth.router)
 api_router.include_router(services.router)

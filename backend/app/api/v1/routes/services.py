@@ -6,6 +6,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import AdminUser, DBSession, PaginationDep
+from app.api.deps import PageDep
+from app.core.pagination import paginate
+from app.schemas.common import PaginatedResponse
+from app.schemas.listing import ServiceListFilters
+from app.services.service import build_service_list_statement
 from app.schemas.service import ServiceCreate, ServiceListResponse, ServiceResponse, ServiceUpdate
 from app.services.service import (
     create_service,
@@ -19,18 +24,17 @@ from app.services.service import (
 router = APIRouter(prefix="/services", tags=["services"])
 
 
-@router.get("", response_model=ServiceListResponse)
+@router.get("", response_model=PaginatedResponse[ServiceResponse])
 def list_services(
     db: DBSession,
-    pagination: PaginationDep,
-    search: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
-) -> ServiceListResponse:
+    pagination: PageDep,
+    filters: Annotated[ServiceListFilters, Query()],
+) -> PaginatedResponse[ServiceResponse]:
     """List active services for any visitor, optionally by name/description search."""
-    services = list_active_services(db, limit=pagination.limit, offset=pagination.offset, search=search)
-    return ServiceListResponse(
+    services, total, pages = paginate(db, build_service_list_statement(filters, admin=False), pagination)
+    return PaginatedResponse(
         items=[ServiceResponse.model_validate(service) for service in services],
-        limit=pagination.limit,
-        offset=pagination.offset,
+        total=total, total_pages=pages, page=pagination.page, page_size=pagination.page_size,
     )
 
 

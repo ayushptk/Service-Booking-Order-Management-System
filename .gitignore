@@ -9,6 +9,13 @@ venv/
 # Environment
 .env
 .env.local
+.env.*
+!.env.example
+!.env.compose.example
+*.pem
+*.key
+*.crt
+*.p12
 
 # Next.js
 node_modules/
@@ -26,3 +33,8 @@ Thumbs.db
 
 # Logs
 *.log
+frontend/test-results/
+frontend/playwright-report/
+screenshots/
+playwright-report/
+test-results/

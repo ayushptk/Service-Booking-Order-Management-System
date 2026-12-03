@@ -37,7 +37,7 @@ def build_service_list_statement(filters: ServiceListFilters, *, admin: bool) ->
     statement = select(Service)
     if not admin:
         statement = statement.where(Service.is_active.is_(True))
-    elif filters.availability is not None:
+    if filters.availability is not None:
         statement = statement.where(Service.is_active.is_(filters.availability))
     if filters.search:
         term = f"%{filters.search.strip()}%"
@@ -47,7 +47,7 @@ def build_service_list_statement(filters: ServiceListFilters, *, admin: bool) ->
     if filters.max_price is not None:
         statement = statement.where(Service.price <= filters.max_price)
     sort_column = {"price": Service.price, "created_at": Service.created_at}[filters.sort_by]
-    return statement.order_by(sort_column.asc() if filters.sort_order == "asc" else sort_column.desc())
+    return statement.order_by(sort_column.asc() if filters.sort_order == "asc" else sort_column.desc(), Service.id)
 
 
 def get_active_service(db: Session, service_id: UUID) -> Service:

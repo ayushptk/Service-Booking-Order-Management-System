@@ -1,1 +1,15 @@
-export default function AdminServicesPage() { return <p>Admin service management architecture placeholder.</p>; }
+"use client";
+import { useEffect,useState } from "react";
+import { adminApi } from "@/lib/api/admin";
+import { apiError } from "@/lib/api/client";
+import { ServiceEditor } from "@/components/admin/service-editor";
+import { Pager } from "@/components/shared/pager";
+import type { Service,Paginated } from "@/lib/types/api";
+export default function AdminServicesPage(){
+ const [page,setPage]=useState(1),[search,setSearch]=useState(""),[availability,setAvailability]=useState(""),[reload,setReload]=useState(0);
+ const [data,setData]=useState<Paginated<Service>|null>(null),[error,setError]=useState(""),[message,setMessage]=useState(""),[loading,setLoading]=useState(true);
+ const [editor,setEditor]=useState<{service:Service|null}|null>(null),[busy,setBusy]=useState("");
+ useEffect(()=>{let active=true;const timer=setTimeout(()=>{setLoading(true);adminApi.services({page,page_size:10,search:search||undefined,availability:availability===""?undefined:availability==="true"}).then(r=>{if(active){setData(r.data);setError("");}}).catch(e=>{if(active)setError(apiError(e));}).finally(()=>{if(active)setLoading(false);});},250);return()=>{active=false;clearTimeout(timer);};},[page,search,availability,reload]);
+ async function deactivate(id:string){if(!window.confirm("Deactivate this service? Existing bookings are retained."))return;setBusy(id);try{await adminApi.deactivateService(id);setReload(v=>v+1);setMessage("Service deactivated.");}catch(e){setError(apiError(e));}finally{setBusy("");}}
+ return <section className="space-y-5"><header className="flex justify-between"><h1 className="text-2xl font-semibold">Services</h1><button className="rounded border px-4 py-2" onClick={()=>setEditor({service:null})}>Create service</button></header><div className="flex gap-3"><input aria-label="Search services" placeholder="Search" className="rounded border p-2" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/><select aria-label="Availability" value={availability} onChange={e=>{setAvailability(e.target.value);setPage(1);}}><option value="">All services</option><option value="true">Active</option><option value="false">Inactive</option></select></div>{message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}{loading?<p>Loading services…</p>:data&&<><div className="overflow-x-auto"><table className="w-full text-left"><thead><tr><th>Name</th><th>Price</th><th>Duration</th><th>Status</th><th>Actions</th></tr></thead><tbody>{data.items.map(s=><tr className="border-b" key={s.id}><td className="py-4">{s.name}</td><td>{s.price}</td><td>{s.duration_minutes} min</td><td>{s.is_active?"Active":"Inactive"}</td><td className="space-x-3"><button onClick={()=>setEditor({service:s})}>Edit</button><button disabled={!s.is_active||!!busy} onClick={()=>void deactivate(s.id)}>{busy===s.id?"Deactivating…":"Deactivate"}</button></td></tr>)}</tbody></table></div>{!data.items.length&&<p>No matching services.</p>}<Pager page={page} pages={data.total_pages} total={data.total} onChange={setPage}/></>}{editor&&<ServiceEditor service={editor.service} onClose={()=>setEditor(null)} onSaved={()=>{setEditor(null);setReload(v=>v+1);setMessage("Service saved.");}}/>}</section>;
+}

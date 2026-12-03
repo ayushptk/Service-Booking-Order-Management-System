@@ -29,6 +29,11 @@ def _reset_db_and_settings_cache(monkeypatch: pytest.MonkeyPatch):
     dispose_engine()
     get_settings.cache_clear()
     app.dependency_overrides.clear()
+    original_init = Settings.__init__
+    def isolated_init(self, **kwargs):
+        kwargs.setdefault("_env_file", None)
+        original_init(self, **kwargs)
+    monkeypatch.setattr(Settings, "__init__", isolated_init)
     yield
     app.dependency_overrides.clear()
     dispose_engine()

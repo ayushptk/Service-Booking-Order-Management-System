@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 _SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 
@@ -19,9 +19,9 @@ class ServiceCreate(BaseModel):
 
     @field_validator("name", "slug")
     @classmethod
-    def strip_required_text(cls, value: str) -> str:
+    def strip_required_text(cls, value: str, info: ValidationInfo) -> str:
         value = value.strip()
-        if not value:
+        if len(value) < (2 if info.field_name == "name" else 1):
             raise ValueError("value must not be blank")
         return value
 
@@ -49,6 +49,11 @@ class ServiceUpdate(BaseModel):
     def require_change(self) -> "ServiceUpdate":
         if not self.model_fields_set:
             raise ValueError("at least one field must be supplied")
+        for field in self.model_fields_set - {"description"}:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        if self.name is not None and len(self.name.strip()) < 2:
+            raise ValueError("name must contain at least two characters")
         return self
 
 

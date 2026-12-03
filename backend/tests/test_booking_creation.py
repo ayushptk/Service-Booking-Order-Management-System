@@ -23,7 +23,7 @@ class FakeBookingSession:
         self.added = None
         self.rolled_back = False
 
-    def get(self, _model, _identifier):  # type: ignore[no-untyped-def]
+    def get(self, _model, _identifier, **kwargs):  # type: ignore[no-untyped-def]
         return self.service
 
     def add(self, value) -> None:  # type: ignore[no-untyped-def]
