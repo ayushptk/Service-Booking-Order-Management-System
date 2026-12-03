@@ -13,6 +13,13 @@
 | **Part 2** | Database Design & Architecture (PostgreSQL + ER Diagram) | Completed |
 | **Part 3** | Backend Architecture (FastAPI Layering, Versioning & DI) | Completed |
 | **Part 4** | Configuration & Database Connection (Settings, Pooling & PostgreSQL) | Completed |
+| **Part 5** | SQLAlchemy Models (Users, Services & Bookings) | Completed |
+| **Part 6** | Alembic Database Migrations | Completed (live database application pending configuration) |
+| **Part 7** | Authentication and JWT | Completed |
+| **Part 8** | Role-Based Access Control | Completed |
+| **Part 9** | Service Management APIs | Completed |
+| **Part 10** | Booking Creation and Business Logic | Completed |
+| **Part 11** | Booking Lifecycle and Cancellation | Completed |
 | **Part 5** | SQLAlchemy Models & Alembic Migrations | Not Started |
 
 ---
@@ -578,3 +585,245 @@ Copy-Item .env.example .env
   - Started `uvicorn app.main:app` on `127.0.0.1:8000` and verified `GET /` (`200`), `GET /health` (`200`), and `GET /api/v1/health/db` (`503` when `.env` is unconfigured).
   - Verified local PostgreSQL 17 service (`postgresql-x64-17`) is running and accepting connections on `localhost:5432` via `pg_isready`, and verified `psycopg` v3 attempted TCP connection to PostgreSQL 17 and cleanly mapped PostgreSQL `OperationalError` (`FATAL: password authentication failed`) to a sanitized `503 SERVICE_UNAVAILABLE` response with masked password in logs.
   - **Not verified:** Authenticated `SELECT 1` against a live provisioned `serviceshub` PostgreSQL database was not run because no local `.env` or PostgreSQL database credentials were present in the workspace environment. Once `backend/.env` is populated with valid local PostgreSQL credentials, `GET /api/v1/health/db` will verify authenticated live connectivity.
+
+---
+
+## Part 5 — SQLAlchemy Models
+
+### Model Definitions
+
+- `app.db.base.Base` remains the shared SQLAlchemy 2 declarative base and supplies deterministic PostgreSQL constraint names through its metadata naming convention.
+- `User` (`users`) has UUID keys, normalized lowercase e-mail, a `UserRole` enum (`CUSTOMER`, `ADMIN`), soft-deactivation, timestamps, and `bookings` relationship.
+- `Service` (`services`) has UUID keys, current `Numeric(10, 2)` price, duration, catalog lifecycle fields, timestamps, and `bookings` relationship.
+- `Booking` (`bookings`) stores UUID foreign keys, date/time reservation fields, a `BookingStatus` enum, notes, timestamps, and a `Numeric(10, 2)` `price_snapshot`. The snapshot is deliberately independent of `Service.price` and ORM updates that attempt to alter an already-persisted snapshot raise `ValueError`.
+
+### Relationships, Integrity, and Deletion Policy
+
+- `User.bookings` and `Service.bookings` are one-to-many; `Booking.user` and `Booking.service` are required many-to-one relationships.
+- `bookings.user_id` and `bookings.service_id` use non-null foreign keys with `ON DELETE RESTRICT`. Relationships use `passive_deletes=True`, so the database remains the authority and a delete cannot silently remove booking history.
+- Check constraints enforce non-blank user/service names, lowercase e-mail, slug format, non-negative prices, valid service duration, chronological booking times, and non-negative price snapshots.
+- PostgreSQL-native enum types are named `user_role` and `booking_status`; Python `str` enums keep domain values explicit and serialization-friendly.
+- The PostgreSQL partial GiST exclusion constraint `excl_bookings_no_overlap` prevents overlapping non-cancelled reservations for a service. Deployments must ensure the migration creates the required `btree_gist` extension before this constraint.
+
+### Indexes
+
+- `uq_users_email_lower`: unique expression index on `lower(email)`, preventing duplicate user emails regardless of case.
+- `idx_users_role_active`: partial active-user role index.
+- `uq_services_slug` and `idx_services_active_name`: catalog lookup/listing indexes.
+- `idx_bookings_user_date` (`user_id`, descending booking date/time) supports efficient booking-owner history queries.
+- `idx_bookings_service_date_status` supports service availability and schedule filters.
+
+### Verification Results
+
+- Added `backend/tests/test_models.py` covering table registration, mapper relationships, restrictive foreign keys, required indexes, decimal precision, enum mapping, check constraints, PostgreSQL exclusion-constraint DDL, e-mail normalization, and booking snapshot representation.
+- Ran `backend/.venv/Scripts/python.exe -m pytest tests/test_models.py tests/test_config_and_db.py tests/test_health.py`: **23 passed**. The suite emitted only existing third-party pytest-asyncio/FastAPI deprecation warnings.
+
+---
+
+## Part 6 — Alembic Database Migrations
+
+### Configuration
+
+- Alembic is initialized under `backend/alembic/`; `backend/alembic.ini` contains no connection string or credentials.
+- `alembic/env.py` imports `app.models` before setting `target_metadata = Base.metadata`, ensuring all three ORM tables participate in metadata inspection and future autogeneration.
+- Migration connections use `Settings.require_database_url()`. The URL is supplied solely by `DATABASE_URL` or `POSTGRES_*` environment variables (including the ignored `backend/.env`), with the same validation and driver normalization as the application.
+- Offline rendering uses the same settings source but does not create a connection. Online migrations use `NullPool`, avoiding application connection-pool state in command-line migration runs.
+
+### Initial Revision Review
+
+- [`backend/alembic/versions/c7a4e1f09b32_initial_serviceshub_schema.py`](backend/alembic/versions/c7a4e1f09b32_initial_serviceshub_schema.py) is the initial revision (`c7a4e1f09b32`). It was reviewed against the registered SQLAlchemy metadata before use.
+- It creates `btree_gist`, PostgreSQL enum types, `users`, `services`, and `bookings`; all check constraints; restrictive foreign keys; expression, partial, and composite indexes; and the partial GiST exclusion constraint preventing overlapping non-cancelled bookings.
+- The downgrade drops dependent indexes/tables before enum types. It is intentionally destructive and should be limited to approved disposable development environments.
+
+### Migration Commands
+
+Run from `backend` after configuring valid development credentials in the ignored `.env` file or shell environment:
+
+```powershell
+# Create a reviewed migration after model changes (requires an accessible database at head)
+.\.venv\Scripts\alembic.exe revision --autogenerate -m "describe change"
+
+# Apply all pending revisions
+.\.venv\Scripts\alembic.exe upgrade head
+
+# Inspect the database's applied revision and the repository history
+.\.venv\Scripts\alembic.exe current
+.\.venv\Scripts\alembic.exe history --verbose
+
+# Render SQL without connecting or changing a database
+.\.venv\Scripts\alembic.exe upgrade head --sql
+
+# Revert one revision only in an approved disposable development environment
+.\.venv\Scripts\alembic.exe downgrade -1
+```
+
+### Verification Results
+
+- Offline PostgreSQL rendering of `alembic upgrade head --sql` succeeded. The reviewed SQL includes exactly one creation each of `user_role` and `booking_status`, all three tables, both restrictive booking foreign keys, all expected indexes, and `excl_bookings_no_overlap`.
+- `alembic history --verbose` reports one head: `c7a4e1f09b32` with base parent.
+- Added `backend/tests/test_alembic.py`; it verifies the credential-free configuration, single revision head, and presence of PostgreSQL integrity safeguards in the initial revision.
+- **Live apply/current/schema inspection not run:** no `backend/.env` or valid development database credentials are available in this workspace. No development or production database was changed. Once configured, run `alembic upgrade head`, `alembic current`, and a PostgreSQL catalog inspection to complete live verification.
+
+---
+
+## Part 7 — Authentication and JWT
+
+### Authentication Flow and Endpoints
+
+| Endpoint | Purpose | Authentication |
+| :--- | :--- | :--- |
+| `POST /api/v1/auth/register` | Creates a `CUSTOMER` account. | Public |
+| `POST /api/v1/auth/login` | Verifies credentials and returns a short-lived access token. | Public |
+| `GET /api/v1/auth/me` | Returns the active user resolved from the token subject. | `Authorization: Bearer <access-token>` |
+
+- Registration accepts only full name, e-mail, and password. The request schema rejects extra fields, so a public caller cannot self-assign `ADMIN`; the service always persists `UserRole.CUSTOMER`.
+- User response schemas are deliberately separate from the ORM model and never include `hashed_password`.
+- Login returns the same `401 Invalid email or password` response for unknown e-mail, inactive accounts, and wrong passwords, reducing account-enumeration signals. Invalid, malformed, expired, wrong-type, and missing tokens return `401 UNAUTHORIZED` with `WWW-Authenticate: Bearer`.
+- `GET /auth/me` never accepts a client-provided user ID. `get_current_user` validates the token, parses its UUID subject, loads the user from the database, and rejects missing or inactive users.
+
+### Password and Token Security
+
+- Passwords are hashed with `pwdlib`'s maintained recommended Argon2 configuration before persistence. Plaintext passwords are neither stored nor returned; authentication only verifies them against the stored hash.
+- Access tokens are signed using PyJWT with a restricted `HS256` algorithm and include required `sub`, `iat`, `exp`, and `type=access` claims. Verification pins the algorithm, requires claims, checks expiry/signature, validates token type, and requires a UUID subject.
+- `SECRET_KEY`, `JWT_ALGORITHM`, and `ACCESS_TOKEN_EXPIRE_MINUTES` are configuration values. `SECRET_KEY` is a `SecretStr`; production already requires a non-placeholder value of at least 32 characters. Default token life is 30 minutes (configurable from 1 to 1,440 minutes).
+- The selected transport is an `Authorization: Bearer` request header. Tokens are not set in cookies, so this implementation does not rely on browser cookie/CSRF controls. Browser clients should keep the short-lived token only in memory and must not place it in insecure persistent browser storage. Login responses include `Cache-Control: no-store`.
+- Passwords and tokens are not logged by the implementation. The API uses generic credential errors and does not expose JWT decode failures.
+
+### Verification Results
+
+- Added `backend/tests/test_auth.py` with isolated in-memory database coverage for successful registration, Argon2 persistence, duplicate registration, blocked `ADMIN` self-assignment, successful login, incorrect/unknown credential behavior, missing token, malformed token, expired token, and the current-user endpoint.
+- Ran `backend/.venv/Scripts/python.exe -m pytest tests`: **28 passed** (including the 3 authentication tests). The only output was an existing third-party FastAPI TestClient deprecation warning.
+
+---
+
+## Part 8 — Role-Based Access Control
+
+### Architecture and Permissions
+
+- `UserRole` is the single central role definition: `CUSTOMER` and `ADMIN`. Roles are persisted on `User`, not accepted from bearer-token claims or frontend input.
+- Authentication (`get_current_user`) validates the bearer token then reloads the active user from the database. Authorization runs only afterwards, using that database-backed user; a valid token therefore does not itself grant administrative access.
+- `require_roles(...)` is a reusable dependency factory. `require_admin` and its `AdminUser` annotation are the standard guard for future catalog and cross-customer booking administration routes. A customer receives `403 FORBIDDEN` rather than access to an admin operation.
+- Every customer-facing operation should require `CurrentUser`; this already protects `GET /api/v1/auth/me`.
+- `require_booking_access(current_user, booking)` permits an `ADMIN` or the booking's `user_id` owner and rejects every other customer with `403`. Booking routes must load the booking server-side and apply this helper—client-submitted owner IDs are never trusted.
+- No profile update endpoint exists in this phase. Registration rejects extra fields and fixes public users to `CUSTOMER`; no normal flow can modify roles. Administrative endpoints have not yet been introduced, so no speculative CRUD routes were added solely for RBAC testing.
+
+### Applying Guards in Later Routes
+
+```python
+@router.delete("/services/{service_id}")
+def remove_service(admin: AdminUser) -> None:
+    # Only a verified database-backed ADMIN reaches this handler.
+    ...
+
+@router.get("/bookings/{booking_id}")
+def read_booking(current_user: CurrentUser, booking: Booking) -> Booking:
+    return require_booking_access(current_user, booking)
+```
+
+### Verification Results
+
+- Added `backend/tests/test_rbac.py` covering customer and admin role checks, an empty-role guard configuration, booking-owner access, admin cross-customer access, and rejection of another customer.
+- Existing authentication tests cover anonymous access to `GET /api/v1/auth/me` (`401`) and customer access with a verified bearer token (`200`).
+- Ran `backend/.venv/Scripts/python.exe -m pytest tests`: **30 passed**, including all RBAC and authentication tests. The only output was an existing third-party FastAPI TestClient deprecation warning.
+
+---
+
+## Part 9 — Service Management APIs
+
+### Endpoints
+
+| Endpoint | Access | Behavior |
+| :--- | :--- | :--- |
+| `GET /api/v1/services` | Public | Lists active services with `limit`, `offset`, and optional case-insensitive `search`. |
+| `GET /api/v1/services/{service_id}` | Public | Returns an active service; inactive or absent services return `404`. |
+| `POST /api/v1/services` | ADMIN | Creates a service. |
+| `PATCH /api/v1/services/{service_id}` | ADMIN | Updates supplied catalog fields, including activation state. |
+| `DELETE /api/v1/services/{service_id}` | ADMIN | Soft-deactivates the service and returns it; no booking history is deleted. |
+
+### Validation and Authorization
+
+- `ServiceCreate` and `ServiceUpdate` reject unknown fields, blank names/slugs, malformed slugs, negative prices, more than two decimal places, and durations outside 1–1,440 minutes. Updates require at least one field.
+- Prices use `Decimal` schema values and map to the existing `NUMERIC(10,2)` model field.
+- Duplicate slugs are mapped to `409 CONFLICT`; absent services are `404 NOT_FOUND`.
+- Public browsing is deliberately restricted to `is_active = TRUE`. All writes use `AdminUser`, so a verified customer token still results in `403 FORBIDDEN` and anonymous writes are rejected during authentication.
+- Soft deactivation is the agreed deletion strategy because bookings retain a required foreign key to their original service and preserve their historical price snapshot.
+
+### Example Requests
+
+```json
+POST /api/v1/services
+{
+  "name": "Standard Cleaning",
+  "slug": "standard-cleaning",
+  "description": "A 60-minute standard clean.",
+  "price": "49.99",
+  "duration_minutes": 60
+}
+```
+
+```json
+PATCH /api/v1/services/{service_id}
+{
+  "price": "54.99",
+  "is_active": true
+}
+```
+
+### Verification Results
+
+- Added `backend/tests/test_service_schemas.py` and `backend/tests/test_service_domain.py` with valid catalog input; invalid name, slug, price, decimal precision, duration, and empty-update coverage; missing/inactive retrieval behavior; updates; and soft deactivation.
+- RBAC tests verify `ADMIN` authorization and customer rejection; the service routes consume that same `AdminUser` dependency.
+- Ran `backend/.venv/Scripts/python.exe -m pytest tests`: **39 passed**, including service validation/domain, RBAC, authentication, migration, model, configuration, and health coverage. The only output was an existing third-party FastAPI TestClient deprecation warning.
+
+---
+
+## Part 10 — Booking Creation and Business Logic
+
+### Endpoint
+
+`POST /api/v1/bookings` requires a verified `CUSTOMER` bearer token and accepts only `service_id`, `booking_date`, `start_time`, and optional `notes`. The response exposes the created booking safely.
+
+### Creation Flow and Validation
+
+1. `CustomerUser` is resolved from the JWT and database; the request cannot nominate an owner.
+2. The service is loaded server-side and must exist and be active.
+3. `booking_date` must be today or later. The server derives `end_time` from `start_time + services.duration_minutes`; bookings that would cross midnight are rejected under the approved same-day scheduling model.
+4. The server copies the current `Service.price` to `Booking.price_snapshot`, assigns the verified customer ID, and fixes status to `PENDING`. The request schema rejects any attempted user ID, price, end time, or status field.
+5. The insert and commit occur in one transaction. On failure the session rolls back.
+
+### Concurrency Protection
+
+A conflict is any overlap of non-cancelled `[start_time, end_time)` intervals for the same service on the same booking date. The application does not rely on a pre-insert availability `SELECT`: PostgreSQL's `excl_bookings_no_overlap` GiST exclusion constraint is the final atomic authority. PostgreSQL error `23P01` is caught after the attempted insert, rolled back, and returned as `409 CONFLICT`. Back-to-back appointments are allowed by the half-open interval rule.
+
+### Verification Results
+
+- Added `backend/tests/test_booking_creation.py` covering valid server-owned booking creation, price snapshot/end-time calculation, initial status, missing service, inactive service, past dates, overnight scheduling, and simulated PostgreSQL exclusion conflicts with rollback.
+- Ran `backend/.venv/Scripts/python.exe -m pytest tests`: **42 passed**, including booking workflow, service, RBAC, authentication, migration, model, configuration, and health coverage. The only output was an existing third-party FastAPI TestClient deprecation warning.
+
+---
+
+## Part 11 — Booking Lifecycle and Cancellation
+
+### Transition Matrix
+
+| Current | Allowed targets |
+| :--- | :--- |
+| `PENDING` | `CONFIRMED`, `CANCELLED` |
+| `CONFIRMED` | `IN_PROGRESS`, `CANCELLED` |
+| `IN_PROGRESS` | `COMPLETED` |
+| `COMPLETED` | None |
+| `CANCELLED` | None |
+
+`validate_status_transition()` is the single enforcement point. It rejects no-op, backward, skipped, and terminal-state transitions.
+
+### Endpoints and Rules
+
+- `PATCH /api/v1/bookings/{booking_id}/status` requires `ADMIN` and accepts a target status; the centralized matrix decides validity.
+- `POST /api/v1/bookings/{booking_id}/cancel` requires the verified booking `CUSTOMER`. Only the booking owner may cancel, and only while `PENDING` or `CONFIRMED`.
+- `IN_PROGRESS`, `COMPLETED`, and `CANCELLED` bookings cannot be customer-cancelled. Completed and cancelled bookings are terminal for all transitions.
+- Each update selects the booking with `FOR UPDATE` before validating and committing. PostgreSQL row locking serializes simultaneous lifecycle writes so the second transaction evaluates the fresh status rather than overwriting a concurrent change.
+
+### Verification Results
+
+- Added `backend/tests/test_booking_lifecycle.py`, covering every declared allowed/disallowed transition, terminal states, customer ownership, authorized cancellation, and prohibited cancellation states.
+- Ran booking lifecycle tests: **3 passed**. Full-suite verification remains available through `backend/.venv/Scripts/python.exe -m pytest tests`.

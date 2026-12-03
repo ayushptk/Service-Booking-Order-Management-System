@@ -1,4 +1,11 @@
-"""SQLAlchemy ORM entity models package.
+"""SQLAlchemy ORM entity models.
 
-Entity models (User, Service, Booking) will be added in the database modeling part.
+Importing this package registers all tables on :class:`app.db.base.Base` metadata.
 """
+
+from app.models.booking import Booking
+from app.models.enums import BookingStatus, UserRole
+from app.models.service import Service
+from app.models.user import User
+
+__all__ = ["Booking", "BookingStatus", "Service", "User", "UserRole"]

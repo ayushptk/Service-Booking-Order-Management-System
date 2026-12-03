@@ -1,4 +1,17 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ServiceHub frontend
+
+## Architecture
+
+- `app/(auth)`: login and registration routes; the group name is not part of the URL.
+- `app/(customer)`: customer portal layout and `/dashboard`, `/services`, `/services/[serviceId]`, `/bookings`, and `/bookings/new` routes.
+- `app/(admin)`: administrator layout and `/admin`, `/admin/services`, `/admin/bookings`, and `/admin/users` routes.
+- `components/layouts`: reusable structural shells; `components/providers` contains client-only providers.
+- `lib/api`: Axios client and endpoint modules. The bearer token stays in React memory, not browser persistent storage.
+- `lib/types`: backend-aligned TypeScript contracts. `lib/validations`: Zod schemas for React Hook Form adapters.
+
+Pages and layouts are Server Components by default. Add `"use client"` only to interactive form, context, hook, or browser-API components; `AuthProvider` is client-side for that reason. The `[serviceId]` folder is a dynamic route segment and receives the identifier through `params`.
+
+Set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` from `.env.example`. The Axios client reads this public build-time value; secrets must never use `NEXT_PUBLIC_` names.
 
 ## Getting Started
 

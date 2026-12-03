@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 import re
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,6 +32,8 @@ class Settings(BaseSettings):
     debug: bool = True
     frontend_url: str = "http://localhost:3000"
     secret_key: SecretStr = SecretStr(_DEV_SECRET_PLACEHOLDER)
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    access_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
 
     # Database configuration: supply either DATABASE_URL or POSTGRES_* variables.
     database_url: SecretStr | None = None

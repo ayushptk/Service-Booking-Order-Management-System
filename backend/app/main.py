@@ -38,6 +38,18 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title=active_settings.app_name,
         version=active_settings.app_version,
+        description=(
+            "ServiceHub booking API. Authenticate with a short-lived bearer token from "
+            "`POST /api/v1/auth/login`, then send `Authorization: Bearer <token>`. "
+            "All errors use the `{error: {code, message, details}}` envelope."
+        ),
+        openapi_tags=[
+            {"name": "authentication", "description": "Registration, login, and authenticated identity."},
+            {"name": "services", "description": "Public service browsing and administrator catalog management."},
+            {"name": "bookings", "description": "Customer booking creation and lifecycle operations."},
+            {"name": "admin", "description": "Administrator reporting and filtered listings."},
+            {"name": "health", "description": "Application and database health probes."},
+        ],
         debug=active_settings.debug,
         openapi_url=f"{active_settings.api_v1_prefix}/openapi.json",
         docs_url="/docs",
