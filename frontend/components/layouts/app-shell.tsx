@@ -1,3 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-export function AppShell({ children, area }: { children: ReactNode; area: string }) { return <main className="mx-auto w-full max-w-7xl p-6"><header className="mb-8 border-b pb-4"><p className="text-sm text-muted-foreground">ServiceHub</p><h1 className="text-2xl font-semibold">{area}</h1><nav className="mt-4 flex gap-6"><Link href="/dashboard">Dashboard</Link><Link href="/services">Services</Link><Link href="/bookings">My bookings</Link></nav></header>{children}</main>; }
+import { Bell, CalendarDays, LayoutDashboard, Wrench } from "lucide-react";
+export function AppShell({ children, area }: { children: ReactNode; area: string }) {
+  return <main className="app-frame"><header className="topbar"><Link href="/dashboard" className="brand"><span className="brand-mark">✦</span> ServiceHub</Link><nav className="topnav"><Link className="active" href="/dashboard"><LayoutDashboard size={17}/>Dashboard</Link><Link href="/bookings"><CalendarDays size={17}/>Appointments</Link><Link href="/services"><Wrench size={17}/>Services</Link></nav><div className="profile"><button className="icon-button" aria-label="Notifications"><Bell size={19}/></button><div className="avatar">CU</div><div className="profile-copy"><strong>Customer</strong><span>{area}</span></div></div></header><div className="page-content">{children}</div></main>;
+}
