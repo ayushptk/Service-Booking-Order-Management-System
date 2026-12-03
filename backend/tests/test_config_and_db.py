@@ -110,6 +110,20 @@ def test_settings_validation_rejects_invalid_database_config() -> None:
         )
 
 
+def test_render_defaults_to_production_safety_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    with pytest.raises(ValidationError, match="DEBUG must be false in production"):
+        Settings(_env_file=None, database_url="postgresql://user:password@db.internal:5432/serviceshub")
+    cfg = Settings(
+        _env_file=None,
+        database_url="postgresql://user:password@db.internal:5432/serviceshub",
+        debug=False,
+        secret_key="a" * 40,
+    )
+    assert cfg.environment == "production"
+
+
 def test_redact_database_url_masks_passwords() -> None:
     raw = "Error connecting to postgresql+psycopg://admin:TopSecret123@localhost:5432/serviceshub"
     redacted = redact_database_url(raw)

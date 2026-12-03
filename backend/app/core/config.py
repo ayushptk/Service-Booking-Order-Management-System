@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+import os
 import re
 from typing import Literal
 
@@ -28,7 +29,7 @@ class Settings(BaseSettings):
     app_name: str = "Serviceshub API"
     app_version: str = "0.1.0"
     api_v1_prefix: str = "/api/v1"
-    environment: str = "development"
+    environment: str = Field(default_factory=lambda: "production" if os.getenv("RENDER") else "development")
     debug: bool = True
     frontend_url: str = "http://localhost:3000"
     secret_key: SecretStr = SecretStr(_DEV_SECRET_PLACEHOLDER)
